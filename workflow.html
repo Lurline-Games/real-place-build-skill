@@ -1,0 +1,508 @@
+<title>How a Crudburne building is built</title>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
+<style>
+/* Layout: full-bleed dotted canvas that pans and zooms; title card top-left, zoom controls bottom-left, step details drawer on the right (bottom sheet on phones). */
+:root{
+  --bg:#f0f1f4;--dot:#c3c6cf;--panel:#ffffff;--node:#ffffff;--line:#d2d4dc;--fg:#22242b;--muted:#686c78;--edge:#a2a5b1;--ring:#ea7428;--bad:#c92a2a;
+  --c-trigger:#d9560f;--c-action:#2e6ae0;--c-ai:#7445d6;--c-logic:#0c8a7b;--c-data:#5c6882;--c-output:#2a8a43;
+  --shadow:0 1px 2px rgb(20 22 30/.06),0 6px 16px rgb(20 22 30/.07);
+  --sans:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#1a1b1f;--dot:#33353d;--panel:#24252b;--node:#2a2b32;--line:#42444e;--fg:#ecedf1;--muted:#9a9eab;--edge:#6b6f7b;--ring:#ff9450;--bad:#ff6b6b;
+  --c-trigger:#ff7b3d;--c-action:#5f8fff;--c-ai:#a07cf5;--c-logic:#2cc0ab;--c-data:#95a2ba;--c-output:#4cc36a;
+  --shadow:0 1px 2px rgb(0 0 0/.4),0 6px 18px rgb(0 0 0/.35);color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#1a1b1f;--dot:#33353d;--panel:#24252b;--node:#2a2b32;--line:#42444e;--fg:#ecedf1;--muted:#9a9eab;--edge:#6b6f7b;--ring:#ff9450;--bad:#ff6b6b;
+  --c-trigger:#ff7b3d;--c-action:#5f8fff;--c-ai:#a07cf5;--c-logic:#2cc0ab;--c-data:#95a2ba;--c-output:#4cc36a;
+  --shadow:0 1px 2px rgb(0 0 0/.4),0 6px 18px rgb(0 0 0/.35);color-scheme:dark}
+html{height:100%;box-sizing:border-box}
+*,*::before,*::after{box-sizing:inherit}
+body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans)}
+#app{position:relative;height:100%;overflow:hidden;background:radial-gradient(circle,var(--dot) 1px,transparent 1.5px) 0 0/20px 20px var(--bg);touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+#app.drag{cursor:grabbing}
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+#edges{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
+.edge{fill:none;stroke:var(--edge);stroke-width:2;marker-end:url(#arr)}
+.edge.on{stroke:var(--ring);marker-end:url(#arr-on)}
+.edge.link,.edge.link.on{stroke-dasharray:5 5;marker-end:none}
+#arr path{fill:var(--edge)}#arr-on path{fill:var(--ring)}
+.node{position:absolute;outline:none}
+.box{position:relative;width:96px;height:96px;background:var(--node);border:2px solid var(--line);border-radius:12px;box-shadow:var(--shadow);display:flex;align-items:center;justify-content:center;gap:12px;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.trig .box{border-radius:46px 12px 12px 46px}
+.wide .box{width:220px;justify-content:flex-start;padding:0 14px}
+.sub .box{width:64px;height:64px;border-radius:50%}
+.node:hover .box{border-color:var(--c)}
+.node.sel .box{border-color:var(--ring);box-shadow:0 0 0 4px color-mix(in srgb,var(--ring) 22%,transparent),var(--shadow)}
+.node:focus-visible .box{outline:2px solid var(--ring);outline-offset:4px}
+.ico{flex:none;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:27px;line-height:1;background:color-mix(in srgb,var(--c) 14%,transparent);color:var(--c)}
+.ico.txt{font:700 17px var(--sans)}
+.sub .ico{width:40px;height:40px;font-size:20px}
+.sub .ico.txt{font-size:14px}
+.step{position:absolute;top:-11px;right:-11px;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:var(--fg);color:var(--bg);font:600 11px/22px var(--mono);text-align:center}
+.bolt{position:absolute;left:-30px;top:50%;margin-top:-10px;width:20px;height:20px;color:var(--c-trigger)}
+.port{position:absolute;background:var(--edge)}
+.port.in{left:-5px;top:40px;width:8px;height:16px;border-radius:3px}
+.port.out{right:-8px;width:14px;height:14px;margin-top:-7px;border-radius:50%;border:2px solid var(--bg)}
+.plabel{position:absolute;left:calc(100% + 12px);margin-top:-21px;font:500 11px var(--mono);color:var(--muted);white-space:nowrap}
+.sport{position:absolute;bottom:-6px;width:10px;height:10px;margin-left:-5px;background:var(--node);border:2px solid var(--edge);transform:rotate(45deg)}
+.sub .sport{top:-6px;bottom:auto;left:50%}
+.slabel{position:absolute;top:calc(100% + 9px);transform:translateX(-50%);font:600 10px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}
+.lbl{position:absolute;top:calc(100% + 10px);left:50%;width:176px;margin-left:-88px;text-align:center;pointer-events:none;display:flex;flex-direction:column;gap:2px}
+.sub .lbl{width:112px;margin-left:-56px}
+.wide .lbl{position:static;width:auto;margin:0;text-align:left;min-width:0}
+.nm{font-weight:600;font-size:13px;line-height:1.3}
+.ta{font-size:12px;line-height:1.35;color:var(--muted)}
+.tool{color:var(--fg);font-weight:500}
+.nm,.ta{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.elabel{position:absolute;transform:translate(-50%,-50%);padding:2px 8px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font:500 11px var(--mono);color:var(--muted);white-space:nowrap;pointer-events:none}
+#hd{position:absolute;top:16px;left:max(16px,env(safe-area-inset-left,0px));max-width:min(560px,calc(100% - 32px));padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);cursor:auto;user-select:text;-webkit-user-select:text}
+#hd h1{margin:0;font-size:17px;line-height:1.25;font-weight:700;letter-spacing:-.01em;text-wrap:balance}
+#hd p{margin:4px 0 0;color:var(--muted);font-size:13px}
+.meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:10px;font:500 11px var(--mono);color:var(--muted)}
+.key{display:inline-flex;align-items:center;gap:5px}
+.key i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.tools{display:flex;gap:6px;margin-top:10px;overflow-x:auto;scrollbar-width:none;touch-action:pan-x}
+.tchip{flex:none;display:inline-flex;align-items:center;gap:5px;padding:3px 10px 3px 7px;border:1px solid var(--line);border-radius:999px;font-size:12px;white-space:nowrap}
+.ctrls{position:absolute;left:max(16px,env(safe-area-inset-left,0px));bottom:16px;display:flex;gap:6px}
+.ctrls button{min-width:36px;height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--fg);font:600 16px var(--sans);cursor:pointer;box-shadow:var(--shadow)}
+.ctrls .fit{font-size:13px;padding:0 14px}
+button:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.hint{position:absolute;right:max(16px,env(safe-area-inset-right,0px));bottom:24px;font:500 11px var(--mono);color:var(--muted);pointer-events:none}
+#panel{position:absolute;top:16px;right:max(16px,env(safe-area-inset-right,0px));bottom:16px;width:min(360px,calc(100% - 32px));overflow:auto;padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);cursor:auto;user-select:text;-webkit-user-select:text;touch-action:pan-y}
+#close{position:absolute;top:10px;right:10px;width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:22px;line-height:1;cursor:pointer}
+#close:hover{background:color-mix(in srgb,var(--fg) 8%,transparent)}
+.ptop{display:flex;align-items:center;gap:8px;font:500 11px var(--mono);color:var(--muted)}
+.chip{padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--c) 14%,transparent);color:var(--c);font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.05em}
+#panel h2{display:flex;align-items:center;gap:10px;margin:12px 0 14px;font-size:18px;line-height:1.25}
+.pico{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-size:19px;background:color-mix(in srgb,var(--c) 14%,transparent);color:var(--c)}
+.pico.txt{font:700 13px var(--sans)}
+#panel dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0}
+#panel dt{color:var(--muted);font-size:12px;padding-top:1px}
+#panel dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.params dd{font:500 12px/1.5 var(--mono)}
+#panel h3{margin:20px 0 6px;font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.notes{margin:14px 0 0;line-height:1.55}
+.jump{display:flex;width:100%;align-items:center;gap:8px;padding:7px 10px;margin-top:4px;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--fg);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.jump:hover{border-color:var(--ring)}
+.jump small{margin-left:auto;color:var(--muted);font:500 11px var(--mono)}
+#err{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);padding:10px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--bad);color:var(--bad);font:500 12px/1.5 var(--mono);box-shadow:var(--shadow);white-space:pre-line}
+#app.anim{transition:background-position .3s ease,background-size .3s ease}
+#app.anim #world{transition:transform .3s ease}
+@media (max-width:640px){#panel{top:auto;left:max(16px,env(safe-area-inset-left,0px));width:auto;max-height:58%}.hint{display:none}#hd p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}}
+@media (prefers-reduced-motion:reduce){#app.anim,#app.anim #world,.box{transition:none}}
+</style>
+
+<div id="app">
+  <div id="world">
+    <svg id="edges" aria-hidden="true"><defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z"/></marker>
+      <marker id="arr-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z"/></marker>
+    </defs></svg>
+  </div>
+  <header id="hd"><h1 id="title"></h1><p id="desc"></p><div class="meta" id="meta"></div><div class="tools" id="tools"></div></header>
+  <div class="ctrls"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">&minus;</button><button id="fit" class="fit">Fit</button></div>
+  <div class="hint">Drag to move &middot; scroll to zoom &middot; click a step</div>
+  <aside id="panel" hidden><button id="close" aria-label="Close details">&times;</button><div id="pbody"></div></aside>
+  <div id="err" role="alert" hidden></div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const TYPES = { trigger: 'Trigger', action: 'Action', ai: 'AI', logic: 'Logic', data: 'Data', output: 'Output' };
+  const H = 96, WIDE = 220, SUB = 64, SUB_DY = 150, SUB_DX = 124, ROW = 200, COL_GAP = 84;
+  const app = $('app'), world = $('world'), svg = $('edges'), NS = 'http://www.w3.org/2000/svg';
+  const showErr = list => { const b = $('err'); b.textContent = list.join('\n'); b.hidden = false; console.warn(list.join('\n')); };
+  const initials = s => String(s).trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
+  const label = n => n.name || n.tool || n.id;
+  const icon = (n, cls) => el('span', cls + (n.icon ? '' : ' txt'), n.icon || initials(n.tool || label(n)));
+  const tint = (e, type) => { e.style.setProperty('--c', 'var(--c-' + type + ')'); return e; };
+
+  // ---- read + check data ----
+  let wf;
+  try { wf = JSON.parse($('workflow').textContent); }
+  catch (err) { showErr(['Workflow data is not valid JSON: ' + err.message]); return; }
+  const problems = [], nodes = [], byId = new Map();
+  (wf.nodes || []).forEach(raw => {
+    if (!raw || raw.id == null) { problems.push('A node has no "id"'); return; }
+    const n = Object.assign({}, raw, { id: String(raw.id) });
+    if (byId.has(n.id)) { problems.push('Two nodes use id "' + n.id + '"'); return; }
+    if (!TYPES[n.type]) n.type = 'action';
+    n.outputs = Array.isArray(n.outputs) && n.outputs.length ? n.outputs.map(String) : null;
+    n.subs = []; n.ins = []; n.outs = [];
+    nodes.push(n); byId.set(n.id, n);
+  });
+  if (!nodes.length) { showErr(problems.concat('The workflow has no nodes')); return; }
+  nodes.forEach(n => {
+    if (n.parent == null) return;
+    const p = byId.get(String(n.parent));
+    if (p && p !== n && p.parent == null) { n.parent = p.id; p.subs.push(n); }
+    else { problems.push('"' + n.id + '" has parent "' + n.parent + '", which is not a main node'); n.parent = null; }
+  });
+  const main = nodes.filter(n => n.parent == null);
+  const outCount = n => n.outputs ? n.outputs.length : 1;
+  const edges = [];
+  (wf.connections || []).forEach(c => {
+    c = c || {};
+    const a = byId.get(String(c.from)), b = byId.get(String(c.to));
+    if (!a || !b) { problems.push('Connection ' + c.from + ' -> ' + c.to + ': no node with that id'); return; }
+    if (a.parent != null || b.parent != null) { problems.push('Connection ' + a.id + ' -> ' + b.id + ': sub-nodes attach with "parent", not connections'); return; }
+    let port = 0;
+    if (c.port != null) {
+      port = typeof c.port === 'number' ? c.port : (a.outputs || []).indexOf(String(c.port));
+      if (!(port >= 0 && port < outCount(a))) { problems.push('Connection ' + a.id + ' -> ' + b.id + ': "' + a.id + '" has no output "' + c.port + '"'); port = 0; }
+    }
+    const e = { a, b, port, label: c.label ? String(c.label) : '' };
+    edges.push(e); a.outs.push(e); b.ins.push(e);
+  });
+
+  // ---- layout: loops become back edges, columns = longest path, rows follow parents ----
+  const seen = new Map();
+  const visit = n => { seen.set(n, 1); n.outs.forEach(e => { const s = seen.get(e.b); if (s === 1) e.back = true; else if (!s) visit(e.b); }); seen.set(n, 2); };
+  main.filter(n => !n.ins.length).forEach(visit);
+  main.forEach(n => { if (!seen.get(n)) visit(n); });
+  const indeg = new Map(main.map(n => [n, 0]));
+  edges.forEach(e => { if (!e.back) indeg.set(e.b, indeg.get(e.b) + 1); });
+  main.forEach(n => { n.col = 0; });
+  const order = [], queue = main.filter(n => !indeg.get(n));
+  while (queue.length) {
+    const n = queue.shift(); order.push(n);
+    n.outs.forEach(e => { if (e.back) return; e.b.col = Math.max(e.b.col, n.col + 1); indeg.set(e.b, indeg.get(e.b) - 1); if (!indeg.get(e.b)) queue.push(e.b); });
+  }
+  main.forEach(n => {
+    n.w = n.subs.length ? WIDE : H;
+    n.span = Math.max(n.w, n.subs.length * SUB_DX, 176);
+    n.top = H / 2 + 14;
+    n.bot = n.subs.length ? SUB_DY + SUB / 2 + 62 : H / 2 + 64;
+  });
+  const offPx = (n, i) => { const k = outCount(n); return k < 2 ? 0 : (i - (k - 1) / 2) * Math.min(30, 76 / (k - 1)); };
+  const offRow = (n, i) => (i - (outCount(n) - 1) / 2) * ROW;
+  const cols = [];
+  order.forEach(n => (cols[n.col] = cols[n.col] || []).push(n));
+  let x = 0, prevSpan = 0;
+  cols.forEach((col, ci) => {
+    col.forEach(n => {
+      const fw = n.ins.filter(e => !e.back);
+      n.want = fw.length ? fw.reduce((s, e) => s + e.a.y + offRow(e.a, e.port), 0) / fw.length : 0;
+    });
+    col.sort((p, q) => p.want - q.want);
+    col.forEach((n, i) => { const p = col[i - 1]; n.y = p ? Math.max(n.want, p.y + p.bot + n.top + 28) : n.want; });
+    const shift = col.reduce((s, n) => s + n.want - n.y, 0) / col.length;
+    col.forEach(n => { n.y += shift; });
+    const span = Math.max.apply(null, col.map(n => n.span));
+    if (ci) x += prevSpan / 2 + COL_GAP + span / 2;
+    col.forEach(n => { n.x = x; });
+    prevSpan = span;
+  });
+  main.forEach(n => n.subs.forEach((s, i) => {
+    const k = n.subs.length;
+    s.x = n.x + (i - (k - 1) / 2) * SUB_DX; s.y = n.y + SUB_DY;
+    s.px = n.x - n.w / 2 + (i + 1) * n.w / (k + 1);
+  }));
+  main.slice().sort((a, b) => a.col - b.col || a.y - b.y).forEach((n, i) => { n.step = i + 1; });
+
+  // ---- draw ----
+  const B = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  const grow = (x0, y0, x1, y1) => { B.x0 = Math.min(B.x0, x0); B.y0 = Math.min(B.y0, y0); B.x1 = Math.max(B.x1, x1); B.y1 = Math.max(B.y1, y1); };
+  const path = (d, cls) => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('class', cls); svg.appendChild(p); return p; };
+  const BOLT = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+
+  nodes.forEach(n => {
+    const sub = n.parent != null, wide = !sub && n.subs.length > 0;
+    const w = sub ? SUB : n.w, h = sub ? SUB : H;
+    const d = tint(el('div', 'node' + (sub ? ' sub' : '') + (wide ? ' wide' : '') + (!sub && n.type === 'trigger' ? ' trig' : '')), n.type);
+    d.style.left = (n.x - w / 2) + 'px'; d.style.top = (n.y - h / 2) + 'px'; d.style.width = w + 'px';
+    d.tabIndex = 0; d.setAttribute('role', 'button');
+    d.setAttribute('aria-label', (n.step ? 'Step ' + n.step + ': ' : '') + label(n) + (n.tool ? ', ' + n.tool : '') + (n.action ? ', ' + n.action : ''));
+    const box = el('div', 'box');
+    box.appendChild(icon(n, 'ico'));
+    d.appendChild(box);
+    const lbl = el('div', 'lbl');
+    lbl.appendChild(el('b', 'nm', label(n)));
+    if (n.tool || n.action) {
+      const ta = el('span', 'ta');
+      if (n.tool) ta.appendChild(el('span', 'tool', n.tool));
+      if (n.tool && n.action) ta.appendChild(document.createTextNode(': '));
+      if (n.action) ta.appendChild(document.createTextNode(n.action));
+      lbl.appendChild(ta);
+    }
+    (wide ? box : d).appendChild(lbl);
+    if (n.step) box.appendChild(el('span', 'step', n.step));
+    if (!sub && n.type === 'trigger') { const b = el('span', 'bolt'); b.innerHTML = BOLT; box.appendChild(b); }
+    if (sub) d.appendChild(el('span', 'sport'));
+    else {
+      if (n.ins.length || n.type !== 'trigger') d.appendChild(el('span', 'port in'));
+      for (let i = 0; i < outCount(n); i++) {
+        const top = (H / 2 + offPx(n, i)) + 'px';
+        const p = el('span', 'port out'); p.style.top = top; d.appendChild(p);
+        if (n.outputs) { const t = el('span', 'plabel', n.outputs[i]); t.style.top = top; d.appendChild(t); }
+      }
+      n.subs.forEach(s => {
+        const left = (s.px - (n.x - n.w / 2)) + 'px';
+        const p = el('span', 'sport'); p.style.left = left; d.appendChild(p);
+        const t = el('span', 'slabel', s.role || 'Tool'); t.style.left = left; d.appendChild(t);
+      });
+    }
+    d.addEventListener('click', () => select(n));
+    d.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(n); } });
+    n.el = d; world.appendChild(d);
+    if (sub) grow(n.x - 80, n.y - SUB / 2 - 10, n.x + 80, n.y + SUB / 2 + 62);
+    else grow(n.x - n.span / 2 - 10, n.y - n.top, n.x + n.span / 2 + 30, n.y + (n.subs.length ? H / 2 + 30 : n.bot));
+  });
+
+  edges.forEach(e => {
+    const a = e.a, b = e.b;
+    const x1 = a.x + a.w / 2, y1 = a.y + offPx(a, e.port), x2 = b.x - b.w / 2 - 6, y2 = b.y;
+    let d, mx, my;
+    if (e.back) {
+      const yb = Math.max(a.y + a.bot, b.y + b.bot) + 24;
+      d = 'M' + x1 + ' ' + y1 + 'C' + (x1 + 80) + ' ' + y1 + ' ' + (x1 + 80) + ' ' + yb + ' ' + x1 + ' ' + yb + 'L' + x2 + ' ' + yb + 'C' + (x2 - 80) + ' ' + yb + ' ' + (x2 - 80) + ' ' + y2 + ' ' + x2 + ' ' + y2;
+      mx = (x1 + x2) / 2; my = yb; grow(x2 - 80, y1, x1 + 80, yb + 20);
+    } else {
+      const dx = Math.max(50, (x2 - x1) / 2);
+      d = 'M' + x1 + ' ' + y1 + 'C' + (x1 + dx) + ' ' + y1 + ' ' + (x2 - dx) + ' ' + y2 + ' ' + x2 + ' ' + y2;
+      mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
+    }
+    e.path = path(d, 'edge');
+    if (e.label) { const t = el('div', 'elabel', e.label); t.style.left = mx + 'px'; t.style.top = my + 'px'; world.appendChild(t); }
+  });
+  main.forEach(n => n.subs.forEach(s => {
+    const y1 = n.y + H / 2, y2 = s.y - SUB / 2;
+    s.link = path('M' + s.px + ' ' + y1 + 'C' + s.px + ' ' + (y1 + 50) + ' ' + s.x + ' ' + (y2 - 50) + ' ' + s.x + ' ' + y2, 'edge link');
+  }));
+
+  // ---- header ----
+  if (wf.title) document.title = wf.title;
+  $('title').textContent = wf.title || 'Workflow';
+  if (wf.description) $('desc').textContent = wf.description; else $('desc').hidden = true;
+  const tools = new Map();
+  nodes.forEach(n => { if (n.tool && !tools.has(n.tool)) tools.set(n.tool, n); });
+  const meta = $('meta');
+  meta.appendChild(el('span', null, main.length + ' steps · ' + tools.size + ' tools'));
+  Object.keys(TYPES).forEach(t => {
+    if (!nodes.some(n => n.type === t)) return;
+    const k = tint(el('span', 'key'), t); k.appendChild(el('i')); k.appendChild(document.createTextNode(TYPES[t])); meta.appendChild(k);
+  });
+  tools.forEach((n, name) => { const c = tint(el('span', 'tchip'), n.type); c.appendChild(document.createTextNode((n.icon || '') + ' ')); c.appendChild(document.createTextNode(name)); $('tools').appendChild(c); });
+  if (!tools.size) $('tools').hidden = true;
+  if (problems.length) showErr(problems);
+
+  // ---- details panel ----
+  let sel = null;
+  const jump = (n, note) => {
+    const b = tint(el('button', 'jump'), n.type);
+    b.type = 'button';
+    b.appendChild(icon(n, 'pico'));
+    b.appendChild(document.createTextNode(label(n)));
+    if (note) b.appendChild(el('small', null, note));
+    b.addEventListener('click', () => { select(n, true); n.el.focus({ preventScroll: true }); });
+    return b;
+  };
+  function fillPanel(n) {
+    const p = $('pbody'); p.replaceChildren();
+    const top = el('div', 'ptop');
+    if (n.step) top.appendChild(el('span', null, 'STEP ' + n.step));
+    top.appendChild(tint(el('span', 'chip', n.parent != null ? (n.role || 'Tool') : TYPES[n.type]), n.type));
+    p.appendChild(top);
+    const h = tint(el('h2'), n.type); h.appendChild(icon(n, 'pico')); h.appendChild(document.createTextNode(label(n))); p.appendChild(h);
+    const dl = el('dl');
+    [['Tool', n.tool], ['Action', n.action]].forEach(r => { if (r[1]) { dl.appendChild(el('dt', null, r[0])); dl.appendChild(el('dd', null, r[1])); } });
+    if (dl.children.length) p.appendChild(dl);
+    if (n.notes) p.appendChild(el('p', 'notes', n.notes));
+    if (n.params && typeof n.params === 'object') {
+      const keys = Object.keys(n.params);
+      if (keys.length) {
+        p.appendChild(el('h3', null, 'Settings'));
+        const pd = el('dl', 'params');
+        keys.forEach(k => { const v = n.params[k]; pd.appendChild(el('dt', null, k)); pd.appendChild(el('dd', null, typeof v === 'object' ? JSON.stringify(v) : String(v))); });
+        p.appendChild(pd);
+      }
+    }
+    const list = (title, items) => { if (!items.length) return; p.appendChild(el('h3', null, title)); items.forEach(i => p.appendChild(i)); };
+    list('Uses', n.subs.map(s => jump(s, s.role || 'Tool')));
+    if (n.parent != null) list('Attached to', [jump(byId.get(n.parent))]);
+    list('Comes from', n.ins.map(e => jump(e.a, e.a.outputs ? e.a.outputs[e.port] : e.label)));
+    list('Goes to', n.outs.map(e => jump(e.b, n.outputs ? n.outputs[e.port] : e.label)));
+  }
+  function select(n, center) {
+    if (sel) sel.el.classList.remove('sel');
+    svg.querySelectorAll('.on').forEach(p => p.classList.remove('on'));
+    sel = n || null;
+    if (!sel) { $('panel').hidden = true; return; }
+    n.el.classList.add('sel');
+    n.ins.concat(n.outs).forEach(e => e.path.classList.add('on'));
+    n.subs.forEach(s => s.link.classList.add('on'));
+    if (n.link) n.link.classList.add('on');
+    fillPanel(n);
+    $('panel').hidden = false;
+    $('panel').scrollTop = 0;
+    if (center) centerOn(n);
+  }
+  $('close').addEventListener('click', () => select(null));
+
+  // ---- pan + zoom ----
+  let k = 1, tx = 0, ty = 0, touched = false;
+  const apply = () => {
+    world.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + k + ')';
+    app.style.backgroundSize = (20 * k) + 'px ' + (20 * k) + 'px';
+    app.style.backgroundPosition = tx + 'px ' + ty + 'px';
+  };
+  const animate = () => { app.classList.add('anim'); clearTimeout(animate.t); animate.t = setTimeout(() => app.classList.remove('anim'), 320); };
+  const zoomAt = (f, cx, cy) => { const nk = Math.min(2.5, Math.max(0.15, k * f)); tx = cx - (cx - tx) * nk / k; ty = cy - (cy - ty) * nk / k; k = nk; apply(); };
+  const view = () => {
+    const r = app.getBoundingClientRect(), panel = $('panel');
+    const right = !panel.hidden && r.width > 640 ? panel.offsetWidth + 32 : 0;
+    return { r, w: r.width - right };
+  };
+  function fit() {
+    const r = app.getBoundingClientRect(); if (!r.width || !r.height) return;
+    const top = $('hd').offsetHeight + 32, pad = 24, bottom = 64;
+    const bw = B.x1 - B.x0, bh = B.y1 - B.y0;
+    const aw = r.width - pad * 2, ah = r.height - top - bottom;
+    k = Math.max(0.15, Math.min(1.1, aw / bw, ah / bh));
+    tx = pad + (aw - bw * k) / 2 - B.x0 * k;
+    ty = top + Math.max(0, (ah - bh * k) / 2) - B.y0 * k;
+    apply();
+  }
+  function centerOn(n) {
+    const v = view();
+    tx = v.w / 2 - n.x * k; ty = v.r.height / 2 - n.y * k;
+    animate(); apply();
+  }
+  const pts = new Map(); let moved = 0;
+  app.addEventListener('pointerdown', e => {
+    if (e.target.closest('.node,#panel,#hd,.ctrls,#err')) return;
+    app.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) moved = 0;
+    app.classList.add('drag');
+  });
+  app.addEventListener('pointermove', e => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    moved += Math.abs(dx) + Math.abs(dy);
+    if (pts.size === 1) { tx += dx; ty += dy; apply(); }
+    else if (pts.size === 2) {
+      let o = null; pts.forEach((q, id) => { if (id !== e.pointerId) o = q; });
+      const d0 = Math.hypot(p.x - o.x, p.y - o.y), d1 = Math.hypot(e.clientX - o.x, e.clientY - o.y), r = app.getBoundingClientRect();
+      if (d0) zoomAt(d1 / d0, (e.clientX + o.x) / 2 - r.left, (e.clientY + o.y) / 2 - r.top);
+    }
+    p.x = e.clientX; p.y = e.clientY; touched = true;
+  });
+  const up = e => {
+    if (!pts.delete(e.pointerId)) return;
+    if (!pts.size) { app.classList.remove('drag'); if (moved < 4) select(null); }
+  };
+  app.addEventListener('pointerup', up);
+  app.addEventListener('pointercancel', up);
+  app.addEventListener('wheel', e => {
+    if (e.target.closest('#panel,#hd')) return;
+    e.preventDefault(); touched = true;
+    const r = app.getBoundingClientRect();
+    zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  const zoomCenter = f => { const v = view(); touched = true; animate(); zoomAt(f, v.w / 2, v.r.height / 2); };
+  $('zin').addEventListener('click', () => zoomCenter(1.25));
+  $('zout').addEventListener('click', () => zoomCenter(0.8));
+  $('fit').addEventListener('click', () => { touched = false; animate(); fit(); });
+  document.addEventListener('keydown', e => {
+    if (e.target.closest && e.target.closest('input,textarea')) return;
+    if (e.key === 'Escape') select(null);
+    else if (e.key === '+' || e.key === '=') zoomCenter(1.25);
+    else if (e.key === '-') zoomCenter(0.8);
+    else if (e.key === '0') { touched = false; animate(); fit(); }
+  });
+  app.addEventListener('scroll', () => { app.scrollTop = 0; app.scrollLeft = 0; });
+  app.addEventListener('focusin', e => {
+    const d = e.target.closest('.node'); if (!d) return;
+    const n = nodes.find(m => m.el === d), v = view(), sx = n.x * k + tx, sy = n.y * k + ty;
+    if (sx < 40 || sx > v.w - 40 || sy < 40 || sy > v.r.height - 40) centerOn(n);
+  });
+  new ResizeObserver(() => { if (!touched) fit(); }).observe(app);
+  fit();
+});
+</script>
+<script type="application/json" id="workflow">
+{
+  "title": "How a Crudburne building is built",
+  "description": "From the real street to the game map: survey, survey report, Blender model, your OK, the daily Unreal build and checks (how_to_build.md sections 8, 9, 13).",
+  "nodes": [
+    { "id": "card", "name": "Job card issued", "tool": "General Chat", "action": "Start build chat + brief", "type": "trigger", "icon": "📋",
+      "notes": "General Chat writes a job card (Planning/job_cards) and starts one chat for the building or section. That chat owns it until it lands.",
+      "params": { "Rule book": "Planning/how_to_build.md", "Model": "Opus 5.5 medium max" } },
+    { "id": "index", "name": "Check past looks", "tool": "look_index.csv", "action": "Grep before looking", "type": "data", "icon": "🗂️",
+      "notes": "Before any new look, the chat searches Planning/survey/look_index.csv to see if the answer was already read. This stops repeat looks.",
+      "params": { "File": "Planning/survey/look_index.csv" } },
+    { "id": "survey", "name": "Survey the building", "tool": "Google Earth 3D / Street View", "action": "Small zoomed looks, one pass", "type": "action", "icon": "🔭",
+      "notes": "One survey pass, looking only. No Google picture is ever saved. Roof shape is read from street level or a tilted view as well as from above. One extra targeted look is allowed if a whole category (lights, wall gear) was missed.",
+      "params": { "Saves pictures": "Never", "Roof read": "Street + tilted + top", "Passes": "1 (+1 targeted)" } },
+    { "id": "measure", "name": "Measure sizes", "tool": "Measured geometry", "action": "Real sizes first", "type": "data", "icon": "📏",
+      "notes": "Exact-match rule (2 Dec): real measured sizes first. OSM or generic sizes only as a flagged fallback. Anything not measurable is flagged UNMEASURED.",
+      "params": { "Fallback": "OSM / generic, flagged", "Unknown": "UNMEASURED" } },
+    { "id": "logrow", "name": "Log each look", "tool": "look_index.csv", "action": "Append row", "type": "data", "icon": "✍️",
+      "notes": "Every look that settles something gets a row, including a street-level row linked to the building (checked by the look_linked check row)." },
+    { "id": "report", "name": "Survey report", "tool": "Building checklist", "action": "Parts, sizes, materials, rooms, dirt", "type": "output", "icon": "📄",
+      "notes": "The plan: every part in a size table (or a noted liberty, or READ <pano>), real materials and colours, a fitting room behind each shop window, the four dirt layers, night lights. Every fact names the look it came from.",
+      "params": { "Size table": "every part", "Liberties": "noted, never in the town centre", "Look": "dirty and damaged, inside and out" } },
+    { "id": "quiet", "name": "Book the PC", "tool": "quiet.py", "action": "on <reason> <min> <owner>", "type": "logic", "icon": "🚦",
+      "notes": "Heavy jobs (Blender, Unreal) take turns. The chat books the PC with the quiet flag and tells General Chat. One heavy job at a time." },
+    { "id": "blender", "name": "Model in Blender", "tool": "Blender", "action": "Build with the shared kit", "type": "action", "icon": "🧱",
+      "notes": "Built section by section with the frozen kit templates and shared tiling materials plus a small dirt layer. Aim: finished first time, at the GTA V / Mafia hero standard.",
+      "params": { "Materials": "shared tiling + dirt layer", "Budget": "triangle + slot budget" } },
+    { "id": "render", "name": "Preview render", "tool": "Blender", "action": "Render same angles as the looks", "type": "action", "icon": "📸" },
+    { "id": "match", "name": "Photo match", "tool": "Builder chat", "action": "Roof, faces, fascia, doors, signs", "type": "logic", "icon": "🔍", "outputs": ["match", "off"],
+      "notes": "The preview is compared, angle by angle, with the live looks. Anything off is fixed in Blender here, never after the Unreal shots." },
+    { "id": "checks", "name": "Our checks", "tool": "real_sizes.check", "action": "Sizes + parts.json + existing checks", "type": "logic", "icon": "✅",
+      "notes": "real_sizes.check passes, the .parts.json sidecar is written, and the existing fast checks pass." },
+    { "id": "sheet", "name": "Your OK", "tool": "You (owner)", "action": "Preview beside real view + roof", "type": "logic", "icon": "👍", "outputs": ["yes", "no"],
+      "notes": "One sheet: the preview next to the real view from the same angle, plus the roof. Nothing goes into the map until you say yes. A no costs minutes, not a build." },
+    { "id": "stage", "name": "Stage the model", "tool": "GLB export", "action": "<stem>.<tag>_<sha8>.glb", "type": "data", "icon": "📦",
+      "notes": "Exported as a new, uniquely named GLB. A live file is never overwritten. It waits in the queue for the day's build." },
+    { "id": "go", "name": "Your go for the build", "tool": "You (owner)", "action": "Say go", "type": "logic", "icon": "🟢",
+      "notes": "At most one map build a day, started only when you say so. A second one needs your word (--second-build)." },
+    { "id": "scratch", "name": "Scratch dry run", "tool": "build_map.py", "action": "Run past every assert", "type": "data", "icon": "🧪",
+      "notes": "Section 12 rule: a scratch build_map runs to its end with every assert, then full fast-check parity, before the real build." },
+    { "id": "build", "name": "Daily build", "tool": "daily_build.py", "action": "Build + import into Unreal", "type": "action", "icon": "🏗️",
+      "notes": "One unattended chain: build_map, import into Unreal (only the changed tiles; the rest come from the frozen store), fast check, day and night shots, summary file.",
+      "params": { "Command": "tools/daily_build.py --second-build <queue>" } },
+    { "id": "gate", "name": "Map checks + FPS", "tool": "check_all.py", "action": "Check chain + --fps gate", "type": "logic", "icon": "🧮", "outputs": ["pass", "fail"],
+      "notes": "Full check chain and the frame-rate gate. A check that fails after import rolls the source files back." },
+    { "id": "shots", "name": "Unreal shots", "tool": "Set cameras", "action": "Day + night", "type": "action", "icon": "🎥",
+      "notes": "Shot from fixed cameras by day and at night, then compared with the live looks again. Now it only confirms; the Blender match found the problems." },
+    { "id": "judge", "name": "You judge it", "tool": "You (owner)", "action": "Only your yes means done", "type": "logic", "icon": "⚖️", "outputs": ["yes", "fix"],
+      "notes": "Checks passing never means done. Only your yes does." },
+    { "id": "done", "name": "Commit + record", "tool": "git", "action": "Commit by path, push phase-f25c", "type": "output", "icon": "🏁",
+      "notes": "Committed by exact path (never -a), added to the size check's required list and the look_hero list, notes updated, then the chat says ready to clear." }
+  ],
+  "connections": [
+    { "from": "card", "to": "index" },
+    { "from": "index", "to": "survey" },
+    { "from": "survey", "to": "measure" },
+    { "from": "measure", "to": "logrow" },
+    { "from": "logrow", "to": "report" },
+    { "from": "report", "to": "quiet" },
+    { "from": "quiet", "to": "blender" },
+    { "from": "blender", "to": "render" },
+    { "from": "render", "to": "match" },
+    { "from": "match", "to": "checks", "port": "match" },
+    { "from": "match", "to": "blender", "port": "off", "label": "fix in Blender" },
+    { "from": "checks", "to": "sheet" },
+    { "from": "sheet", "to": "stage", "port": "yes" },
+    { "from": "sheet", "to": "blender", "port": "no", "label": "another round" },
+    { "from": "stage", "to": "go" },
+    { "from": "go", "to": "scratch" },
+    { "from": "scratch", "to": "build" },
+    { "from": "build", "to": "gate" },
+    { "from": "gate", "to": "shots", "port": "pass" },
+    { "from": "gate", "to": "blender", "port": "fail", "label": "rolled back" },
+    { "from": "shots", "to": "judge" },
+    { "from": "judge", "to": "done", "port": "yes" },
+    { "from": "judge", "to": "blender", "port": "fix", "label": "fix list" }
+  ]
+}
+
+</script>

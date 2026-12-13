@@ -1,0 +1,3 @@
+# Look log: one row per Street View / Earth 3D / aerial look that settled something. TEXT ONLY - never save Google pictures.
+# Search first: grep -i <building|street|keyword> look_index.csv
+date,session,zone,building,source,imagery_date,lat,lng,heading,pitch,fov_or_range,x,y,link,shows,measured,notes_file
